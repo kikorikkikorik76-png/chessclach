@@ -1,0 +1,62 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Test chess rules
+        run: |
+          mkdir -p /tmp/t
+          javac -d /tmp/t app/src/main/java/com/chessclach/app/Chess.java tests/Perft.java
+          java -cp /tmp/t Perft
+
+      - name: Download Stockfish 18
+        run: |
+          for pair in armv8:arm64-v8a armv7:armeabi-v7a; do
+            arch=${pair%:*}; abi=${pair#*:}
+            mkdir -p /tmp/sf-$arch app/src/main/jniLibs/$abi
+            curl -fsSL --retry 3 -o /tmp/sf-$arch.tar https://github.com/official-stockfish/Stockfish/releases/download/sf_18/stockfish-android-$arch.tar
+            tar -xf /tmp/sf-$arch.tar -C /tmp/sf-$arch
+            cp /tmp/sf-$arch/stockfish/stockfish-android-$arch app/src/main/jniLibs/$abi/libstockfish.so
+          done
+
+      - name: Build
+        run: gradle --no-daemon assembleDebug
+
+      - name: Collect APKs
+        run: |
+          mkdir out
+          cp app/build/outputs/apk/debug/app-arm64-v8a-debug.apk out/chessclach.apk
+          cp app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk out/chessclach-32bit.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chessclach-apk
+          path: out/*.apk
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v1.0.${GITHUB_RUN_NUMBER}" out/*.apk --latest \
+            --title "ChessClach 1.0.${GITHUB_RUN_NUMBER}" \
+            --notes "Скачай chessclach.apk (для старых 32-битных телефонов — chessclach-32bit.apk)."
