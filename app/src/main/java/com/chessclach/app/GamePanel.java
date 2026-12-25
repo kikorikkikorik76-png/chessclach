@@ -34,7 +34,7 @@ final class GamePanel extends LinearLayout {
     private final BoardView board;
     private final LinearLayout setup, controls, promotion;
     private final TextView[] colorButtons = new TextView[3];
-    private EditText eloInput;
+    private EditText eloInput, accuracyInput;
 
     private final List<Chess> positions = new ArrayList<>();
     private final List<Chess.Move> moves = new ArrayList<>();
@@ -43,6 +43,7 @@ final class GamePanel extends LinearLayout {
     private int colorChoice; // 0 white, 1 black, 2 random
     private boolean turned; // view rotated to the opponent's side
     private int elo = DEFAULT_ELO;
+    private int accuracy = 100;
     private int generation;
     private int promoFrom = -1, promoTo = -1;
 
@@ -92,46 +93,67 @@ final class GamePanel extends LinearLayout {
             colorButtons[i] = button(names[i], IDLE, v -> chooseColor(choice));
             colors.addView(colorButtons[i], cell(1));
         }
+        colors.addView(button("⇅", IDLE, v -> flip()), cell(0.5f));
         box.addView(colors);
 
         LinearLayout bottom = row();
-        bottom.addView(button("⇅", IDLE, v -> flip()), cell(0.6f));
-
-        TextView label = new TextView(getContext());
-        label.setText("ELO");
-        label.setTextColor(0xFFFFFFFF);
-        label.setGravity(Gravity.CENTER);
-        bottom.addView(label, cell(0.6f));
-
-        eloInput = new EditText(getContext());
-        eloInput.setInputType(InputType.TYPE_CLASS_NUMBER);
-        eloInput.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        eloInput.setFilters(new InputFilter[]{new InputFilter.LengthFilter(5)});
-        eloInput.setText(String.valueOf(prefs.getInt("elo", DEFAULT_ELO)));
-        eloInput.setTextColor(0xFFFFFFFF);
-        eloInput.setTextSize(14);
-        eloInput.setGravity(Gravity.CENTER);
-        eloInput.setSelectAllOnFocus(true);
-        eloInput.setOnTouchListener((v, e) -> {
-            if (e.getAction() == MotionEvent.ACTION_UP) openKeyboard();
-            return false;
-        });
-        eloInput.setOnEditorActionListener((v, action, event) -> {
-            closeKeyboard();
-            return true;
-        });
-        bottom.addView(eloInput, cell(1.2f));
-        bottom.addView(button("Играть", ACTIVE, v -> startGame()), cell(1.3f));
+        bottom.addView(label("ELO"), cell(0.6f));
+        eloInput = numberField(prefs.getInt("elo", DEFAULT_ELO), 5);
+        bottom.addView(eloInput, cell(1.1f));
+        bottom.addView(label("Точн.%"), cell(0.9f));
+        accuracyInput = numberField(prefs.getInt("accuracy", 100), 3);
+        bottom.addView(accuracyInput, cell(0.8f));
+        bottom.addView(button("Играть", ACTIVE, v -> startGame()), cell(1.2f));
         box.addView(bottom);
         return box;
     }
 
-    private void openKeyboard() {
+    private TextView label(String text) {
+        TextView label = new TextView(getContext());
+        label.setText(text);
+        label.setTextSize(12);
+        label.setSingleLine(true);
+        label.setTextColor(0xFFFFFFFF);
+        label.setGravity(Gravity.CENTER);
+        return label;
+    }
+
+    private EditText numberField(int value, int maxLength) {
+        EditText field = new EditText(getContext());
+        field.setInputType(InputType.TYPE_CLASS_NUMBER);
+        field.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(maxLength)});
+        field.setText(String.valueOf(value));
+        field.setTextColor(0xFFFFFFFF);
+        field.setTextSize(14);
+        field.setGravity(Gravity.CENTER);
+        field.setPadding(dp(2), 0, dp(2), dp(4));
+        field.setSelectAllOnFocus(true);
+        field.setOnTouchListener((v, e) -> {
+            if (e.getAction() == MotionEvent.ACTION_UP) openKeyboard(field);
+            return false;
+        });
+        field.setOnEditorActionListener((v, action, event) -> {
+            closeKeyboard();
+            return true;
+        });
+        return field;
+    }
+
+    private static int number(EditText field, int fallback, int min, int max) {
+        String text = field.getText().toString();
+        int value = text.isEmpty() ? fallback : Integer.parseInt(text);
+        value = Math.max(min, Math.min(max, value));
+        field.setText(String.valueOf(value));
+        return value;
+    }
+
+    private void openKeyboard(EditText field) {
         host.setKeyboardEnabled(true);
-        eloInput.postDelayed(() -> {
-            eloInput.requestFocus();
+        field.postDelayed(() -> {
+            field.requestFocus();
             InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
-            imm.showSoftInput(eloInput, InputMethodManager.SHOW_IMPLICIT);
+            imm.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT);
         }, 150);
     }
 
@@ -139,6 +161,7 @@ final class GamePanel extends LinearLayout {
         InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
         imm.hideSoftInputFromWindow(eloInput.getWindowToken(), 0);
         eloInput.clearFocus();
+        accuracyInput.clearFocus();
         host.setKeyboardEnabled(false);
     }
 
@@ -156,7 +179,7 @@ final class GamePanel extends LinearLayout {
         thinking = false;
         reset();
         chooseColor(colorChoice);
-        status.setText("Выбери цвет и силу бота");
+        status.setText("Выбери цвет, силу и точность");
         setup.setVisibility(VISIBLE);
         controls.setVisibility(GONE);
         promotion.setVisibility(GONE);
@@ -172,11 +195,9 @@ final class GamePanel extends LinearLayout {
     }
 
     private void startGame() {
-        String text = eloInput.getText().toString();
-        int value = text.isEmpty() ? DEFAULT_ELO : Integer.parseInt(text);
-        elo = Math.max(100, Math.min(99999, value));
-        eloInput.setText(String.valueOf(elo));
-        prefs.edit().putInt("elo", elo).apply();
+        elo = number(eloInput, DEFAULT_ELO, 100, 99999);
+        accuracy = number(accuracyInput, 100, 0, 100);
+        prefs.edit().putInt("elo", elo).putInt("accuracy", accuracy).apply();
         closeKeyboard();
 
         generation++;
@@ -296,16 +317,17 @@ final class GamePanel extends LinearLayout {
             return;
         }
         String side = userWhite ? "белые" : "чёрные";
+        String bot = elo + (accuracy < 100 ? " · " + accuracy + "%" : "");
         if (current().white == userWhite) {
-            status.setText("Твой ход (" + side + ") · бот " + elo);
+            status.setText("Твой ход: " + side + " · " + bot);
             return;
         }
         thinking = true;
-        status.setText("Бот " + elo + " думает…");
+        status.setText("Бот " + bot + " думает…");
         StringBuilder line = new StringBuilder();
         for (Chess.Move m : moves) line.append(line.length() == 0 ? "" : " ").append(m.uci());
         int wanted = generation;
-        engine.search(line.toString(), elo, best -> {
+        engine.search(line.toString(), elo, accuracy, best -> {
             if (wanted != generation) return;
             thinking = false;
             for (Chess.Move m : current().legalMoves()) {

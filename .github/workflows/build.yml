@@ -23,11 +23,13 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
-      - name: Test chess rules
+      - name: Test chess rules and mistake picking
         run: |
           mkdir -p /tmp/t
           javac -d /tmp/t app/src/main/java/com/chessclach/app/Chess.java tests/Perft.java
           java -cp /tmp/t Perft
+          javac -d /tmp/t app/src/main/java/com/chessclach/app/Mistakes.java tests/MistakesTest.java
+          java -cp /tmp/t MistakesTest
 
       - name: Download Stockfish 18
         run: |

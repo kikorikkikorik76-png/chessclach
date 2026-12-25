@@ -10,6 +10,9 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.Random;
+import java.util.TreeMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -25,6 +28,7 @@ final class Engine {
     private final String path;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final Random random = new Random();
     private volatile Process process;
     private BufferedReader in;
     private OutputStream out;
@@ -33,11 +37,12 @@ final class Engine {
         path = new File(context.getApplicationInfo().nativeLibraryDir, "libstockfish.so").getAbsolutePath();
     }
 
-    void search(String moves, int elo, Callback callback) {
+    /** accuracy is the percentage of moves on which the bot does not make a deliberate mistake. */
+    void search(String moves, int elo, int accuracy, Callback callback) {
         worker.execute(() -> {
             String best = null;
             try {
-                best = think(moves, elo);
+                best = random.nextInt(100) < accuracy ? think(moves, elo) : blunder(moves, elo);
             } catch (IOException e) {
                 destroy();
             }
@@ -65,6 +70,27 @@ final class Engine {
             send("go movetime " + Math.min(2000, 300 + (elo - MAX_LIMITED_ELO) / 4));
         }
         return waitFor("bestmove").split(" ")[1];
+    }
+
+    /** Looks at the ten best moves and plays one of the weaker ones. */
+    private String blunder(String moves, int elo) throws IOException {
+        if (process == null) start();
+        send("setoption name UCI_LimitStrength value false");
+        send("setoption name Skill Level value 20");
+        send("setoption name MultiPV value 10");
+        send("isready");
+        waitFor("readyok");
+        send("position startpos" + (moves.isEmpty() ? "" : " moves " + moves));
+        send("go movetime 700");
+        Map<Integer, Mistakes.Candidate> found = new TreeMap<>();
+        String line;
+        while ((line = in.readLine()) != null && !line.startsWith("bestmove")) Mistakes.read(line, found);
+        if (line == null) throw new IOException("engine stopped");
+        send("setoption name MultiPV value 1");
+        String best = line.split(" ")[1];
+        String weaker = Mistakes.pick(found, best, random);
+        // Only one legal move: there is no way to go wrong.
+        return weaker == null ? best : weaker;
     }
 
     private void start() throws IOException {
